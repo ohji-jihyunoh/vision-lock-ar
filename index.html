@@ -2,78 +2,169 @@
 <html>
   <head>
     <meta charset="utf-8">
-    <title>Vision-Lock AR Prototype</title>
+    <title>Vision-Lock AR & Game Prototype</title>
     <script src="https://aframe.io/releases/1.4.2/aframe.min.js"></script>
     
     <script>
-      AFRAME.registerComponent('posture-tracker', {
+      AFRAME.registerComponent('vision-lock-system', {
         schema: {
-          threshold: {type: 'number', default: -15}, // 고개 숙임 기준 각도 (-15도)
-          timeLimit: {type: 'number', default: 3}    // 데모용 3초 (실제는 420초)
+          // 데모 테스트용 시간 설정 (초 단위)
+          // 실제 대회용 5분으로 바꾸려면 warningTime: 300, blockTime: 420 으로 변경하세요.
+          warningTime: {type: 'number', default: 5}, 
+          blockTime: {type: 'number', default: 10}   
         },
         init: function () {
-          this.badPostureTimer = 0;
-          this.warningScreen = document.querySelector('#warning-screen');
-          this.statusText = document.querySelector('#status-text');
-          this.isBlocked = false;
-        },
-        tick: function (time, timeDelta) {
-          // 사용자의 고개 각도(Pitch) 가져오기
-          let rotation = this.el.getAttribute('rotation');
-          let pitch = rotation.x;
+          this.state = 'MENU'; 
+          this.baselinePitch = 0;
+          this.badTimer = 0;
+          this.score = 0;
 
-          // 고개를 숙였을 때 (각도가 기준치 이하로 떨어짐)
-          if (pitch < this.data.threshold) {
-            this.badPostureTimer += timeDelta / 1000; // 타이머 증가 (초 단위)
-            
-            // 시야 차단 전 경고 단계
-            if (this.badPostureTimer < this.data.timeLimit) {
-              let timeLeft = Math.ceil(this.data.timeLimit - this.badPostureTimer);
-              this.statusText.setAttribute('value', 'WARNING: Head down!\nLock in ' + timeLeft + 's');
-              this.statusText.setAttribute('color', 'orange');
-            } 
-            // 3초 경과 -> 시야 강제 차단 (Intervention)
-            else if (!this.isBlocked) {
-              this.warningScreen.setAttribute('opacity', '0.9'); // 화면을 빨갛게 덮음
-              this.statusText.setAttribute('value', 'VISION LOCKED!\nLook up to reset.');
-              this.statusText.setAttribute('color', 'white');
-              this.isBlocked = true;
+          // 화면 및 텍스트 요소 연결
+          this.cam = document.querySelector('#head');
+          this.screen = document.querySelector('#warning-screen');
+          this.uiText = document.querySelector('#ui-text');
+          this.gameTarget = document.querySelector('#game-target');
+
+          // 메뉴 버튼 연결
+          this.btnCalibrate = document.querySelector('#btn-calibrate');
+          this.btnGame = document.querySelector('#btn-game');
+
+          // 1. 초기 자세 셋팅 (Calibration) 버튼 클릭 시
+          this.btnCalibrate.addEventListener('click', () => {
+            // 현재 목 각도를 '바른 자세'의 기준점으로 저장 (Face ID 셋팅과 유사)
+            this.baselinePitch = this.cam.getAttribute('rotation').x;
+            this.state = 'TRACKING';
+            this.badTimer = 0;
+            this.hideMenu();
+            this.uiText.setAttribute('value', 'Calibration Complete!\nPosture Tracking Started.\nLook down to test.');
+            this.uiText.setAttribute('color', '#00FF00');
+          });
+
+          // 2. 게임 모드 버튼 클릭 시
+          this.btnGame.addEventListener('click', () => {
+            this.state = 'GAME';
+            this.score = 0;
+            this.hideMenu();
+            this.spawnTarget();
+            this.uiText.setAttribute('value', 'Neck Stretch Game!\nLook at the Red Sphere to catch it.\nScore: ' + this.score);
+            this.uiText.setAttribute('color', '#00FFFF');
+          });
+
+          // 3. 게임 모드 - 타겟(구슬)을 바라봐서 잡았을 때
+          this.gameTarget.addEventListener('click', () => {
+            if (this.state === 'GAME') {
+              this.score++;
+              this.uiText.setAttribute('value', 'Score: ' + this.score + '\nKeep stretching your neck!');
+              this.spawnTarget(); // 새로운 위치에 타겟 생성
             }
-          } 
-          // 바른 자세일 때 (고개를 듦)
-          else {
-            this.badPostureTimer = 0; // 타이머 리셋
-            this.isBlocked = false;   // 차단 해제
-            this.warningScreen.setAttribute('opacity', '0'); // 화면 투명하게
-            this.statusText.setAttribute('value', 'Posture: GOOD');
-            this.statusText.setAttribute('color', 'green');
+          });
+        },
+
+        hideMenu: function() {
+          this.btnCalibrate.setAttribute('visible', 'false');
+          this.btnCalibrate.classList.remove('clickable');
+          this.btnGame.setAttribute('visible', 'false');
+          this.btnGame.classList.remove('clickable');
+        },
+
+        spawnTarget: function() {
+          this.gameTarget.setAttribute('visible', 'true');
+          this.gameTarget.classList.add('clickable');
+          // 목을 움직이도록 랜덤한 넓은 범위에 타겟 생성
+          let rx = (Math.random() - 0.5) * 6;
+          let ry = (Math.random() - 0.2) * 4;
+          let rz = -4 + (Math.random() * 2);
+          this.gameTarget.setAttribute('position', {x: rx, y: ry, z: rz});
+        },
+
+        tick: function (time, timeDelta) {
+          if (this.state === 'TRACKING') {
+            let currentPitch = this.cam.getAttribute('rotation').x;
+            // 셋팅한 기준점 대비 얼마나 숙였는지 계산
+            let diff = currentPitch - this.baselinePitch;
+
+            // 기준점보다 15도 이상 고개를 숙였을 때
+            if (diff < -15) {
+              this.badTimer += timeDelta / 1000;
+
+              // 1단계: 치명적 불량 자세 (시야 차단 - 빨간색)
+              if (this.badTimer >= this.data.blockTime) {
+                this.screen.setAttribute('color', '#FF0000');
+                this.screen.setAttribute('opacity', '1.0'); // 100% 불투명
+                this.uiText.setAttribute('value', 'VISION BLOCKED!\nLook up immediately.');
+                this.uiText.setAttribute('color', 'white');
+              } 
+              // 2단계: 경고 단계 (오렌지색 시야 방해)
+              else if (this.badTimer >= this.data.warningTime) {
+                this.screen.setAttribute('color', '#FF8C00');
+                this.screen.setAttribute('opacity', '0.6'); // 60% 불투명
+                let timeLeft = Math.ceil(this.data.blockTime - this.badTimer);
+                this.uiText.setAttribute('value', 'WARNING: Bad Posture!\nVision locking in ' + timeLeft + 's');
+                this.uiText.setAttribute('color', 'white');
+              } 
+              // 타이머 올라가는 중
+              else {
+                this.screen.setAttribute('opacity', '0');
+                this.uiText.setAttribute('value', 'Tracking... Keep head up.');
+                this.uiText.setAttribute('color', '#00FF00');
+              }
+            } 
+            // 바른 자세로 돌아왔을 때 (리셋)
+            else {
+              this.badTimer = 0;
+              this.screen.setAttribute('opacity', '0');
+              this.uiText.setAttribute('value', 'Posture: GOOD');
+              this.uiText.setAttribute('color', '#00FF00');
+            }
           }
         }
       });
     </script>
   </head>
   <body>
-    <a-scene webxr="optionalFeatures: dom-overlay; overlayElement: #overlay">
+    <a-scene vision-lock-system cursor="rayOrigin: mouse">
       
-      <a-camera id="head" posture-tracker>
-        
-        <a-text id="status-text" 
-                value="Loading..." 
-                position="0 0.1 -0.5" 
+      <a-camera id="head" look-controls>
+        <a-entity cursor="fuse: true; fuseTimeout: 1500"
+                  position="0 0 -0.5"
+                  geometry="primitive: ring; radiusInner: 0.01; radiusOuter: 0.015"
+                  material="color: white; shader: flat"
+                  animation__fusing="property: scale; startEvents: fusing; easing: easeInCubic; dur: 1500; from: 1 1 1; to: 0.1 0.1 0.1"
+                  animation__mouseleave="property: scale; startEvents: mouseleave; easing: easeInCubic; dur: 100; to: 1 1 1"
+                  raycaster="objects: .clickable">
+        </a-entity>
+
+        <a-text id="ui-text" 
+                value="Look at a button to start" 
+                position="0 0.2 -1" 
                 align="center" 
                 width="1.5"
-                color="green">
+                color="white">
         </a-text>
 
         <a-plane id="warning-screen" 
-                 color="red" 
+                 color="black" 
                  opacity="0" 
                  position="0 0 -0.1" 
-                 width="2" height="2" 
-                 material="transparent: true">
+                 width="3" height="3" 
+                 material="transparent: true; depthTest: false">
         </a-plane>
-
       </a-camera>
+
+      <a-entity position="0 0 -2">
+        <a-entity id="btn-calibrate" class="clickable" position="-0.8 0 0">
+          <a-box color="#4CC3D9" depth="0.1" height="0.5" width="1.2"></a-box>
+          <a-text value="Set Posture\n(Calibration)" align="center" position="0 0 0.06" color="black" width="3"></a-text>
+        </a-entity>
+
+        <a-entity id="btn-game" class="clickable" position="0.8 0 0">
+          <a-box color="#FFC65D" depth="0.1" height="0.5" width="1.2"></a-box>
+          <a-text value="Game Mode" align="center" position="0 0 0.06" color="black" width="3"></a-text>
+        </a-entity>
+      </a-entity>
+
+      <a-sphere id="game-target" radius="0.3" color="#EF2D5E" visible="false"></a-sphere>
+
     </a-scene>
   </body>
 </html>
