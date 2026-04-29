@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html>
+  <head>
+    <meta charset="utf-8">
+    <title>Vision-Lock AR Prototype</title>
+    <script src="https://aframe.io/releases/1.4.2/aframe.min.js"></script>
+    
+    <script>
+      AFRAME.registerComponent('posture-tracker', {
+        schema: {
+          threshold: {type: 'number', default: -15}, // 고개 숙임 기준 각도 (-15도)
+          timeLimit: {type: 'number', default: 3}    // 데모용 3초 (실제는 420초)
+        },
+        init: function () {
+          this.badPostureTimer = 0;
+          this.warningScreen = document.querySelector('#warning-screen');
+          this.statusText = document.querySelector('#status-text');
+          this.isBlocked = false;
+        },
+        tick: function (time, timeDelta) {
+          // 사용자의 고개 각도(Pitch) 가져오기
+          let rotation = this.el.getAttribute('rotation');
+          let pitch = rotation.x;
+
+          // 고개를 숙였을 때 (각도가 기준치 이하로 떨어짐)
+          if (pitch < this.data.threshold) {
+            this.badPostureTimer += timeDelta / 1000; // 타이머 증가 (초 단위)
+            
+            // 시야 차단 전 경고 단계
+            if (this.badPostureTimer < this.data.timeLimit) {
+              let timeLeft = Math.ceil(this.data.timeLimit - this.badPostureTimer);
+              this.statusText.setAttribute('value', 'WARNING: Head down!\nLock in ' + timeLeft + 's');
+              this.statusText.setAttribute('color', 'orange');
+            } 
+            // 3초 경과 -> 시야 강제 차단 (Intervention)
+            else if (!this.isBlocked) {
+              this.warningScreen.setAttribute('opacity', '0.9'); // 화면을 빨갛게 덮음
+              this.statusText.setAttribute('value', 'VISION LOCKED!\nLook up to reset.');
+              this.statusText.setAttribute('color', 'white');
+              this.isBlocked = true;
+            }
+          } 
+          // 바른 자세일 때 (고개를 듦)
+          else {
+            this.badPostureTimer = 0; // 타이머 리셋
+            this.isBlocked = false;   // 차단 해제
+            this.warningScreen.setAttribute('opacity', '0'); // 화면 투명하게
+            this.statusText.setAttribute('value', 'Posture: GOOD');
+            this.statusText.setAttribute('color', 'green');
+          }
+        }
+      });
+    </script>
+  </head>
+  <body>
+    <a-scene webxr="optionalFeatures: dom-overlay; overlayElement: #overlay">
+      
+      <a-camera id="head" posture-tracker>
+        
+        <a-text id="status-text" 
+                value="Loading..." 
+                position="0 0.1 -0.5" 
+                align="center" 
+                width="1.5"
+                color="green">
+        </a-text>
+
+        <a-plane id="warning-screen" 
+                 color="red" 
+                 opacity="0" 
+                 position="0 0 -0.1" 
+                 width="2" height="2" 
+                 material="transparent: true">
+        </a-plane>
+
+      </a-camera>
+    </a-scene>
+  </body>
+</html>
